@@ -22,6 +22,7 @@ import (
 	"github.com/v2up-32mb/yaa/internal/memory/memstore"
 	"github.com/v2up-32mb/yaa/internal/memory/sqlitestore"
 	"github.com/v2up-32mb/yaa/internal/memory/vector"
+	"github.com/v2up-32mb/yaa/internal/metrics"
 	"github.com/v2up-32mb/yaa/internal/provider"
 	"github.com/v2up-32mb/yaa/internal/session"
 	"github.com/v2up-32mb/yaa/internal/skill"
@@ -47,6 +48,7 @@ type Runtime struct {
 	skills     *skill.Manager
 	memory     *mm.Manager
 	mcpMgr     *mcp.Manager
+	metricsReg *metrics.Registry
 	api        *api.Server
 	logger     *slog.Logger
 
@@ -356,6 +358,16 @@ func (rt *Runtime) Start(ctx context.Context) error {
 	if rt.memory != nil {
 		rt.api.SetMemoryProvider(rt.memory, rt.memoryPolicyResolver())
 	}
+
+	// Metrics Registry：汇聚各子系统指标，暴露给 GET /api/v1/metrics（Prometheus text format）。
+	rt.metricsReg = metrics.NewRegistry()
+	rt.sessions.SetMetrics(rt.metricsReg)
+	rt.tools.SetMetrics(rt.metricsReg)
+	if rt.mcpMgr != nil {
+		rt.mcpMgr.SetMetrics(rt.metricsReg)
+	}
+	rt.api.SetMetricsRegistry(rt.metricsReg)
+
 	if err := rt.api.Start(ctx); err != nil {
 		rt.rollback()
 		return err

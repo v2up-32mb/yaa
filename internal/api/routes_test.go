@@ -57,6 +57,8 @@ var expectedRoutes = []routeSpec{
 	// 3.7 MCP（2）
 	{Method: http.MethodGet, Pattern: "/api/v1/mcp/servers", Action: "read", Resource: "mcp", Transport: TransportHTTP},
 	{Method: http.MethodGet, Pattern: "/api/v1/mcp/servers/{name}", Action: "read", Resource: "mcp", Transport: TransportHTTP},
+	// 3.8 Metrics（1）
+	{Method: http.MethodGet, Pattern: "/api/v1/metrics", Action: "read", Resource: "system", Transport: TransportHTTP},
 }
 
 // sortKey 用作 routeSpec 排序的稳定键，避免对 slice 顺序的依赖。
@@ -76,7 +78,7 @@ func TestRouteRegistrationMatchIndexTable(t *testing.T) {
 	got := sortSpecs(s.RegisteredRoutes())
 	want := sortSpecs(expectedRoutes)
 	if len(got) != len(want) {
-		t.Fatalf("route count = %d, want %d (INDEX.md §3 = 39)", len(got), len(want))
+		t.Fatalf("route count = %d, want %d (INDEX.md §3 = 40)", len(got), len(want))
 	}
 	for i := range want {
 		if got[i] != want[i] {
@@ -87,8 +89,8 @@ func TestRouteRegistrationMatchIndexTable(t *testing.T) {
 
 func TestRouteRegistrationCountIs37(t *testing.T) {
 	s := NewServer("127.0.0.1:0", nil, nil)
-	if n := len(s.RegisteredRoutes()); n != 39 {
-		t.Fatalf("registered routes = %d, want exactly 39 (AD-004 / INDEX.md §3)", n)
+	if n := len(s.RegisteredRoutes()); n != 40 {
+		t.Fatalf("registered routes = %d, want exactly 40 (AD-004 / INDEX.md §3)", n)
 	}
 }
 

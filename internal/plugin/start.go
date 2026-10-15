@@ -8,9 +8,11 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/v2up-32mb/yaa/pkg/pluginrpc"
@@ -178,31 +180,349 @@ func (l *Loader) Start(ctx context.Context, d PluginDescriptor, cfg map[string]a
 	return client, nil
 }
 
-// validateConfigSchema 是 JSON Schema 子集校验: 当前只做 schema{type:object, properties: <required>} 必填字段校验.
-// ponytail: 完整 JSON Schema 实现 forthcoming; v1 MVP 只要求 required 字段存在, 不做 full type/format 校验.
+// validateConfigSchema 调用 validateSchemaValue 对插件 config 做完整 JSON Schema 子集校验.
 func validateConfigSchema(schema map[string]any, cfg map[string]any) error {
-	// TODO: 引入完整 JSON Schema validator (后续 commit)
-	// 当前只做 required 字段校验
-	requiredAny, ok := schema["required"]
-	if !ok {
+	if schema == nil {
 		return nil
 	}
-	// requiredAny should be []any
-	reqList, ok := requiredAny.([]any)
-	if !ok {
+	return validateSchemaValue(schema, cfg, "config")
+}
+
+// validateSchemaValue 是 JSON Schema 子集递归校验器.
+// 支持: type, required, properties, enum, minimum, maximum,
+// exclusiveMinimum, exclusiveMaximum, minLength, maxLength, pattern,
+// minItems, maxItems, items.
+// 不支持的关键字(如 $ref, allOf, anyOf)静默跳过.
+func validateSchemaValue(schema map[string]any, value any, path string) error {
+	if schema == nil {
 		return nil
 	}
-	cfg = ensureMap(cfg)
-	for _, r := range reqList {
-		name, ok := r.(string)
-		if !ok {
-			continue
+
+	// --- type ---
+	if typeVal, ok := schema["type"]; ok {
+		var types []string
+		switch tv := typeVal.(type) {
+		case string:
+			types = []string{tv}
+		case []any:
+			for _, t := range tv {
+				if s, ok := t.(string); ok {
+					types = append(types, s)
+				}
+			}
 		}
-		if _, ok := cfg[name]; !ok {
-			return fmt.Errorf("config missing required field %q", name)
+		if len(types) > 0 {
+			if err := checkType(types, value, path); err != nil {
+				return err
+			}
+		}
+	}
+
+	// --- enum ---
+	if enumVal, ok := schema["enum"]; ok {
+		if enumList, ok := enumVal.([]any); ok {
+			if err := checkEnum(enumList, value, path); err != nil {
+				return err
+			}
+		}
+	}
+
+	// --- numeric constraints ---
+	if err := checkNumericConstraints(schema, value, path); err != nil {
+		return err
+	}
+
+	// --- string constraints ---
+	if err := checkStringConstraints(schema, value, path); err != nil {
+		return err
+	}
+
+	// --- array constraints ---
+	if err := checkArrayConstraints(schema, value, path); err != nil {
+		return err
+	}
+
+	// --- object constraints: required + properties ---
+	if err := checkObjectConstraints(schema, value, path); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// checkType 校验 value 是否匹配 JSON Schema type 列表中的某一项.
+func checkType(types []string, value any, path string) error {
+	for _, t := range types {
+		if matchesType(t, value) {
+			return nil
+		}
+	}
+	actual := jsonTypeName(value)
+	return fmt.Errorf("%s: type mismatch: got %s, want %s", path, actual, strings.Join(types, "|"))
+}
+
+// matchesType 判断 value 是否符合单个 JSON Schema type 名称.
+func matchesType(t string, value any) bool {
+	switch t {
+	case "null":
+		return value == nil
+	case "boolean":
+		_, ok := value.(bool)
+		return ok
+	case "string":
+		_, ok := value.(string)
+		return ok
+	case "integer":
+		return isInteger(value)
+	case "number":
+		return isNumber(value)
+	case "array":
+		_, ok := value.([]any)
+		return ok
+	case "object":
+		_, ok := value.(map[string]any)
+		return ok
+	}
+	return false
+}
+
+// isNumber 判断 value 是数值类型 (float64 / int / int64 等).
+func isNumber(v any) bool {
+	switch v.(type) {
+	case float64, float32, int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64:
+		return true
+	}
+	return false
+}
+
+// isInteger 判断 value 是整数: 数值类型且无小数部分.
+func isInteger(v any) bool {
+	if !isNumber(v) {
+		return false
+	}
+	f := toFloat64(v)
+	return f == math.Trunc(f)
+}
+
+// toFloat64 将数值类型 value 转为 float64. 调用前须确认 isNumber 为真.
+func toFloat64(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case float32:
+		return float64(n)
+	case int:
+		return float64(n)
+	case int8:
+		return float64(n)
+	case int16:
+		return float64(n)
+	case int32:
+		return float64(n)
+	case int64:
+		return float64(n)
+	case uint:
+		return float64(n)
+	case uint8:
+		return float64(n)
+	case uint16:
+		return float64(n)
+	case uint32:
+		return float64(n)
+	case uint64:
+		return float64(n)
+	}
+	return 0
+}
+
+// jsonTypeName 返回 value 对应的 JSON Schema type 名称, 用于错误消息.
+func jsonTypeName(value any) string {
+	if value == nil {
+		return "null"
+	}
+	switch value.(type) {
+	case bool:
+		return "boolean"
+	case string:
+		return "string"
+	case []any:
+		return "array"
+	case map[string]any:
+		return "object"
+	}
+	if isInteger(value) {
+		return "integer"
+	}
+	if isNumber(value) {
+		return "number"
+	}
+	return fmt.Sprintf("%T", value)
+}
+
+// checkEnum 校验 value 是否在枚举列表中.
+func checkEnum(enumList []any, value any, path string) error {
+	for _, e := range enumList {
+		if jsonValuesEqual(e, value) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: value %v not in enum %v", path, value, enumList)
+}
+
+// jsonValuesEqual 简单等值比较 (支持 JSON 原始类型).
+func jsonValuesEqual(a, b any) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	// 数值统一转 float64 比较, 兼容 int vs float64.
+	if isNumber(a) && isNumber(b) {
+		return toFloat64(a) == toFloat64(b)
+	}
+	return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
+}
+
+// checkNumericConstraints 校验 minimum/maximum/exclusiveMinimum/exclusiveMaximum.
+func checkNumericConstraints(schema map[string]any, value any, path string) error {
+	if !isNumber(value) {
+		return nil
+	}
+	f := toFloat64(value)
+	if minVal, ok := schema["minimum"]; ok && isNumber(minVal) {
+		if f < toFloat64(minVal) {
+			return fmt.Errorf("%s: value %v is less than minimum %v", path, value, minVal)
+		}
+	}
+	if maxVal, ok := schema["maximum"]; ok && isNumber(maxVal) {
+		if f > toFloat64(maxVal) {
+			return fmt.Errorf("%s: value %v is greater than maximum %v", path, value, maxVal)
+		}
+	}
+	if exMinVal, ok := schema["exclusiveMinimum"]; ok && isNumber(exMinVal) {
+		if f <= toFloat64(exMinVal) {
+			return fmt.Errorf("%s: value %v is not greater than exclusiveMinimum %v", path, value, exMinVal)
+		}
+	}
+	if exMaxVal, ok := schema["exclusiveMaximum"]; ok && isNumber(exMaxVal) {
+		if f >= toFloat64(exMaxVal) {
+			return fmt.Errorf("%s: value %v is not less than exclusiveMaximum %v", path, value, exMaxVal)
 		}
 	}
 	return nil
+}
+
+// checkStringConstraints 校验 minLength/maxLength/pattern.
+func checkStringConstraints(schema map[string]any, value any, path string) error {
+	s, ok := value.(string)
+	if !ok {
+		return nil
+	}
+	runeLen := len([]rune(s))
+	if minLenVal, ok := schema["minLength"]; ok {
+		if minL, ok := toInt(minLenVal); ok && runeLen < minL {
+			return fmt.Errorf("%s: string length %d is less than minLength %d", path, runeLen, minL)
+		}
+	}
+	if maxLenVal, ok := schema["maxLength"]; ok {
+		if maxL, ok := toInt(maxLenVal); ok && runeLen > maxL {
+			return fmt.Errorf("%s: string length %d is greater than maxLength %d", path, runeLen, maxL)
+		}
+	}
+	if patternVal, ok := schema["pattern"]; ok {
+		if pattern, ok := patternVal.(string); ok {
+			matched, err := regexp.MatchString(pattern, s)
+			if err != nil {
+				return fmt.Errorf("%s: invalid pattern %q: %w", path, pattern, err)
+			}
+			if !matched {
+				return fmt.Errorf("%s: value %q does not match pattern %q", path, s, pattern)
+			}
+		}
+	}
+	return nil
+}
+
+// checkArrayConstraints 校验 minItems/maxItems/items.
+func checkArrayConstraints(schema map[string]any, value any, path string) error {
+	arr, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	if minItemsVal, ok := schema["minItems"]; ok {
+		if minI, ok := toInt(minItemsVal); ok && len(arr) < minI {
+			return fmt.Errorf("%s: array length %d is less than minItems %d", path, len(arr), minI)
+		}
+	}
+	if maxItemsVal, ok := schema["maxItems"]; ok {
+		if maxI, ok := toInt(maxItemsVal); ok && len(arr) > maxI {
+			return fmt.Errorf("%s: array length %d is greater than maxItems %d", path, len(arr), maxI)
+		}
+	}
+	if itemsVal, ok := schema["items"]; ok {
+		if itemSchema, ok := itemsVal.(map[string]any); ok {
+			for i, elem := range arr {
+				elemPath := fmt.Sprintf("%s[%d]", path, i)
+				if err := validateSchemaValue(itemSchema, elem, elemPath); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// checkObjectConstraints 校验 required 和 properties (递归).
+func checkObjectConstraints(schema map[string]any, value any, path string) error {
+	obj, ok := value.(map[string]any)
+	if !ok {
+		// required/properties 只对 object 有意义; 非 object 跳过.
+		return nil
+	}
+	if obj == nil {
+		obj = map[string]any{}
+	}
+	// required
+	if requiredAny, ok := schema["required"]; ok {
+		if reqList, ok := requiredAny.([]any); ok {
+			for _, r := range reqList {
+				name, ok := r.(string)
+				if !ok {
+					continue
+				}
+				if _, exists := obj[name]; !exists {
+					return fmt.Errorf("%s: missing required field %q", path, name)
+				}
+			}
+		}
+	}
+	// properties (只校验存在的字段)
+	if propsAny, ok := schema["properties"]; ok {
+		if props, ok := propsAny.(map[string]any); ok {
+			for propName, propSchemaAny := range props {
+				propVal, exists := obj[propName]
+				if !exists {
+					continue // 不存在的非 required 字段跳过
+				}
+				propSchema, ok := propSchemaAny.(map[string]any)
+				if !ok {
+					continue
+				}
+				propPath := path + "." + propName
+				if err := validateSchemaValue(propSchema, propVal, propPath); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// toInt 将 JSON Schema 整数关键字值(float64 或 int 等)转为 int.
+func toInt(v any) (int, bool) {
+	if !isNumber(v) {
+		return 0, false
+	}
+	return int(toFloat64(v)), true
 }
 
 func ensureMap(m map[string]any) map[string]any {

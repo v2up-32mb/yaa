@@ -252,3 +252,149 @@ func TestValidateConfigSchemaNoSchemaSkips(t *testing.T) {
 		t.Fatalf("nil schema should skip, got %v", err)
 	}
 }
+
+// TestValidateConfigSchema_Required: 必填字段缺失返回错误.
+func TestValidateConfigSchema_Required(t *testing.T) {
+	schema := map[string]any{
+		"type":     "object",
+		"required": []any{"host", "port"},
+	}
+	// 缺少 port 字段
+	err := validateConfigSchema(schema, map[string]any{"host": "localhost"})
+	if err == nil {
+		t.Fatal("expected error for missing required field port")
+	}
+	if !strings.Contains(err.Error(), "port") {
+		t.Fatalf("expected error to mention 'port', got: %v", err)
+	}
+	// 两个字段都存在时应通过
+	if err := validateConfigSchema(schema, map[string]any{"host": "localhost", "port": 8080}); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+}
+
+// TestValidateConfigSchema_Type: 类型不匹配返回错误.
+func TestValidateConfigSchema_Type(t *testing.T) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"port": map[string]any{"type": "integer"},
+			"name": map[string]any{"type": "string"},
+			"ratio": map[string]any{
+				"type":    "number",
+				"minimum": float64(0),
+				"maximum": float64(1),
+			},
+		},
+	}
+	// port 给了 string 应报错
+	err := validateConfigSchema(schema, map[string]any{"port": "8080", "name": "x", "ratio": 0.5})
+	if err == nil {
+		t.Fatal("expected type mismatch error for port")
+	}
+	if !strings.Contains(err.Error(), "type mismatch") {
+		t.Fatalf("expected 'type mismatch' in error, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "port") {
+		t.Fatalf("expected path 'port' in error, got: %v", err)
+	}
+	// ratio 超出 maximum 应报错
+	err = validateConfigSchema(schema, map[string]any{"port": 8080, "name": "x", "ratio": 1.5})
+	if err == nil {
+		t.Fatal("expected maximum violation error for ratio")
+	}
+	if !strings.Contains(err.Error(), "maximum") {
+		t.Fatalf("expected 'maximum' in error, got: %v", err)
+	}
+	// 全部合法
+	if err := validateConfigSchema(schema, map[string]any{"port": 8080, "name": "test", "ratio": 0.5}); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+}
+
+// TestValidateConfigSchema_Enum: 枚举不匹配返回错误.
+func TestValidateConfigSchema_Enum(t *testing.T) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"level": map[string]any{
+				"type": "string",
+				"enum": []any{"debug", "info", "warn", "error"},
+			},
+		},
+	}
+	// 不在枚举中应报错
+	err := validateConfigSchema(schema, map[string]any{"level": "verbose"})
+	if err == nil {
+		t.Fatal("expected enum mismatch error")
+	}
+	if !strings.Contains(err.Error(), "enum") {
+		t.Fatalf("expected 'enum' in error, got: %v", err)
+	}
+	// 在枚举中应通过
+	if err := validateConfigSchema(schema, map[string]any{"level": "info"}); err != nil {
+		t.Fatalf("valid enum value rejected: %v", err)
+	}
+}
+
+// TestValidateConfigSchema_Nested: 嵌套属性递归校验.
+func TestValidateConfigSchema_Nested(t *testing.T) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"server": map[string]any{
+				"type":     "object",
+				"required": []any{"host"},
+				"properties": map[string]any{
+					"host": map[string]any{"type": "string"},
+					"port": map[string]any{"type": "integer", "minimum": float64(1), "maximum": float64(65535)},
+				},
+			},
+			"tags": map[string]any{
+				"type":     "array",
+				"minItems": float64(1),
+				"items":    map[string]any{"type": "string"},
+			},
+		},
+	}
+	// server.host 缺失应报错
+	err := validateConfigSchema(schema, map[string]any{
+		"server": map[string]any{"port": 8080},
+		"tags":   []any{"prod"},
+	})
+	if err == nil {
+		t.Fatal("expected missing nested required field error")
+	}
+	if !strings.Contains(err.Error(), "host") {
+		t.Fatalf("expected 'host' in nested error, got: %v", err)
+	}
+	// tags 为空数组应报 minItems 错误
+	err = validateConfigSchema(schema, map[string]any{
+		"server": map[string]any{"host": "localhost"},
+		"tags":   []any{},
+	})
+	if err == nil {
+		t.Fatal("expected minItems violation error")
+	}
+	if !strings.Contains(err.Error(), "minItems") {
+		t.Fatalf("expected 'minItems' in error, got: %v", err)
+	}
+	// tags 中有非字符串应报类型错误
+	err = validateConfigSchema(schema, map[string]any{
+		"server": map[string]any{"host": "localhost"},
+		"tags":   []any{"prod", 42},
+	})
+	if err == nil {
+		t.Fatal("expected type mismatch error in array items")
+	}
+	if !strings.Contains(err.Error(), "type mismatch") {
+		t.Fatalf("expected 'type mismatch' in array item error, got: %v", err)
+	}
+	// 全部合法
+	if err := validateConfigSchema(schema, map[string]any{
+		"server": map[string]any{"host": "localhost", "port": 8080},
+		"tags":   []any{"prod", "v2"},
+	}); err != nil {
+		t.Fatalf("valid nested config rejected: %v", err)
+	}
+}

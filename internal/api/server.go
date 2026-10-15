@@ -16,6 +16,7 @@ import (
 	"github.com/v2up-32mb/yaa/internal/auth"
 	"github.com/v2up-32mb/yaa/internal/config"
 	"github.com/v2up-32mb/yaa/internal/mcp"
+	"github.com/v2up-32mb/yaa/internal/metrics"
 	"github.com/v2up-32mb/yaa/internal/provider"
 	"github.com/v2up-32mb/yaa/internal/session"
 	"github.com/v2up-32mb/yaa/internal/skill"
@@ -79,6 +80,7 @@ type Server struct {
 	authn       auth.Authenticator
 	authEnabled bool
 	publicPaths map[string]bool // 规范化后只读
+	metricsReg  *metrics.Registry
 	started     time.Time
 	mu          sync.Mutex
 	listener    *http.Server
@@ -191,6 +193,27 @@ func (s *Server) SetMCPServerProvider(mp MCPServerProvider) {
 	s.mu.Lock()
 	s.mcpServers = mp
 	s.mu.Unlock()
+}
+
+// SetMetricsRegistry 注入 Prometheus 指标注册表供 GET /api/v1/metrics 使用。
+// nil 时端点返回空 200；Runtime 在所有 Manager SetMetrics 后调用。
+func (s *Server) SetMetricsRegistry(r *metrics.Registry) {
+	s.mu.Lock()
+	s.metricsReg = r
+	s.mu.Unlock()
+}
+
+// handleMetrics 返回 Prometheus text exposition format 指标快照（GET /api/v1/metrics）。
+// metricsReg 为 nil 时返回空 200（子系统未注入时的安全兜底）。
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	reg := s.metricsReg
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if reg != nil {
+		reg.WritePrometheus(w)
+	}
 }
 
 // SetAuth 注入 Remote API AuthN/AuthZ 与 public paths（docs/auth/integration.md §1）。

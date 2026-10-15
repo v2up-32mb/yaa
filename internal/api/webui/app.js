@@ -248,8 +248,18 @@ const app = createApp({
       };
     }
     const agentFormOpen = ref(false);
+    const agentAvailableTools = ref([]);  // loaded from /api/v1/tools when form opens
+    const agentAvailableSkills = ref([]); // loaded from /api/v1/skills when form opens
     const agentEditingId = ref('');
-    const agentForm = reactive({ id: '', name: '', provider: '', model: '', max_tokens: 4096, temperature: '', system_prompt: '' });
+    const agentForm = reactive({
+      id: '', name: '', provider: '', model: '', max_tokens: 4096,
+      temperature: null,           // null = use model default (改动1)
+      system_prompt: '',
+      thinkingEnabled: false,       // 改动2
+      thinkingBudget: null,         // 改动2: null = inherit max_output
+      tools: [],                    // 改动3: selected tool names
+      skills: [],                   // 改动4: selected skill names
+    });
     const cfgProviders = computed(() => (serverCfg.value && serverCfg.value.providers) || []);
     const cfgAgents = computed(() => (serverCfg.value && serverCfg.value.agents) || []);
     const cfgLogLevel = computed({
@@ -398,9 +408,23 @@ const app = createApp({
       agentForm.provider = (a && a.provider) || ((cfgProviders.value[0] && cfgProviders.value[0].id) || '');
       agentForm.model = (a && a.model) || '';
       agentForm.max_tokens = (a && a.max_tokens) || 4096;
-      agentForm.temperature = (a && a.temperature !== undefined && a.temperature !== null) ? String(a.temperature) : '';
+      // 改动1: temperature is null | number
+      agentForm.temperature = (a && a.temperature !== undefined && a.temperature !== null) ? Number(a.temperature) : null;
       agentForm.system_prompt = (a && a.system_prompt) || '';
+      // 改动2: thinking
+      const th = (a && a.thinking) || null;
+      agentForm.thinkingEnabled = !!(th && th.enabled);
+      agentForm.thinkingBudget = (th && th.enabled && th.budget != null) ? th.budget : null;
+      // 改动3: tools
+      agentForm.tools = (a && Array.isArray(a.tools)) ? a.tools.slice() : [];
+      // 改动4: skills
+      agentForm.skills = (a && Array.isArray(a.skills)) ? a.skills.slice() : [];
       agentFormOpen.value = true;
+      // 改动3/4: async load available tools and skills (silent on failure)
+      agentAvailableTools.value = [];
+      agentAvailableSkills.value = [];
+      api('/api/v1/tools').then(d => { agentAvailableTools.value = (d && d.items) || d || []; }).catch(() => {});
+      api('/api/v1/skills').then(d => { agentAvailableSkills.value = (d && d.items) || d || []; }).catch(() => {});
     }
     function agentModelsFor(providerId) {
       const p = cfgProviders.value.find(x => x.id === providerId);
@@ -418,10 +442,20 @@ const app = createApp({
         id: agentForm.id.trim(), name: agentForm.name.trim(),
         provider: agentForm.provider, model: agentForm.model.trim(),
         system_prompt: agentForm.system_prompt,
-        tools: [], skills: [],
+        tools: agentForm.tools.slice(),
+        skills: agentForm.skills.slice(),
         max_tokens: Number(agentForm.max_tokens) || 4096,
       };
-      if (agentForm.temperature !== '') entry.temperature = Number(agentForm.temperature);
+      // 改动1: temperature null = omit (use model default)
+      if (agentForm.temperature !== null && agentForm.temperature !== undefined) {
+        entry.temperature = Number(agentForm.temperature);
+      }
+      // 改动2: thinking
+      if (agentForm.thinkingEnabled) {
+        entry.thinking = { enabled: true, budget: Number(agentForm.thinkingBudget) || 0 };
+      } else {
+        entry.thinking = { enabled: false };
+      }
       doc.agents = doc.agents || [];
       if (agentEditingId.value) {
         const i = doc.agents.findIndex(a => a.id === agentEditingId.value);
@@ -978,6 +1012,28 @@ const app = createApp({
       live.tools = [];
     }
 
+    // ---------- 改动5: 模型能力面板 ----------
+    // 根据 agentForm.provider + agentForm.model 从 cfgProviders 中查找模型能力信息
+    const agentFormModelCaps = computed(() => {
+      if (!agentForm.provider || !agentForm.model) return null;
+      const p = cfgProviders.value.find(x => x.id === agentForm.provider);
+      if (!p) return null;
+      const m = (p.models || []).find(x => x.id === agentForm.model);
+      if (!m) return null;
+      return {
+        supports_tools: !!m.supports_tools,
+        supports_vision: !!m.supports_vision,
+        supports_streaming: m.supports_streaming !== false,
+        supports_thinking: !!m.supports_thinking,
+        context_window: m.context_window || 0,
+        max_output: m.max_output || 0,
+      };
+    });
+
+    // ---------- 改动6: 系统提示字数统计 ----------
+    const systemPromptCharCount = computed(() => (agentForm.system_prompt || '').length);
+    const systemPromptWarn = computed(() => systemPromptCharCount.value > 4000);
+
     // ---------- 图标注册 ----------
     // (在 mount 前完成；Element Plus 图标是独立包，需逐个注册为全局组件)
 
@@ -1004,6 +1060,8 @@ const app = createApp({
       provFormOpen, provEditingId, provForm, openProvForm, saveProvider, deleteProvider,
       thinkEffortOptions, addProvModel, delProvModel,
       agentFormOpen, agentEditingId, agentForm, openAgentForm, saveAgent, deleteAgent, agentModelsFor,
+      agentAvailableTools, agentAvailableSkills, agentFormModelCaps,
+      systemPromptCharCount, systemPromptWarn,
       prettyJSON, statusLabel, mdOfGroup, reasoningText, sessionStateLabel,
     };
   },

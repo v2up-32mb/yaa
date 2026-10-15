@@ -4,9 +4,19 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/v2up-32mb/yaa/internal/config"
 )
+
+// SessionStateEvent 在 Session 状态变更（pause/resume）时通过 Hub 推送给订阅者。
+type SessionStateEvent struct {
+	SessionID  string
+	AgentID    string
+	OldState   string
+	NewState   string
+	OccurredAt time.Time
+}
 
 // Create 创建新 Session。
 //
@@ -294,8 +304,21 @@ func (m *Manager) Pause(ctx context.Context, sessionID string) (err error) {
 		if err := stateAllowed("pause", s.State); err != nil {
 			return err
 		}
-		_, err = m.transitionLocked(sessionID, StatePaused, "pause")
-		return err
+		oldState := string(s.State)
+		cand, err := m.transitionLocked(sessionID, StatePaused, "pause")
+		if err != nil {
+			return err
+		}
+		if h, herr := m.Hub(sessionID); herr == nil {
+			h.Publish(SessionStateEvent{
+				SessionID:  sessionID,
+				AgentID:    cand.AgentID,
+				OldState:   oldState,
+				NewState:   string(StatePaused),
+				OccurredAt: m.clock.Now().UTC(),
+			})
+		}
+		return nil
 	})
 }
 
@@ -323,8 +346,21 @@ func (m *Manager) Resume(ctx context.Context, sessionID string) (err error) {
 		if s.Policy.MaxLifetime > 0 && !now.Before(s.CreatedAt.Add(s.Policy.MaxLifetime)) {
 			return ErrSessionExpired
 		}
-		_, err = m.transitionLocked(sessionID, StateActive, "resume")
-		return err
+		oldState := string(s.State)
+		cand, err := m.transitionLocked(sessionID, StateActive, "resume")
+		if err != nil {
+			return err
+		}
+		if h, herr := m.Hub(sessionID); herr == nil {
+			h.Publish(SessionStateEvent{
+				SessionID:  sessionID,
+				AgentID:    cand.AgentID,
+				OldState:   oldState,
+				NewState:   string(StateActive),
+				OccurredAt: m.clock.Now().UTC(),
+			})
+		}
+		return nil
 	})
 }
 

@@ -17,7 +17,7 @@
 
 | 文件 | 模块 | 端点数 |
 |------|------|--------|
-| [system.md](system.md) | 系统 | 3 |
+| [system.md](system.md) | 系统 | 4 |
 | [agent.md](agent.md) | Agent 配置视图与运行态 | 5 |
 | [session.md](session.md) | Session | 10 |
 | [conversation.md](conversation.md) | 对话 | 3 |
@@ -27,7 +27,7 @@
 | [memory.md](memory.md) | Memory | 7 |
 | [mcp.md](mcp.md) | MCP 连接状态 | 2 |
 | [auth.md](auth.md) | Bearer/RBAC 协议 | 0 |
-| **合计** | **10 模块** | **39** |
+| **合计** | **10 模块** | **40** |
 
 ## 3. 路由总表
 
@@ -39,6 +39,7 @@
 | GET | `/api/v1/version` | public by default; otherwise `read:system` | 构建版本 |
 | GET | `/api/v1/config` | `read:config` | 当前脱敏 Config |
 | PUT | `/api/v1/config` | `write:config` | 在线改配置（全量文档；热字段立即生效，结构变更需重启） |
+| GET | `/api/v1/metrics` | `read:system` | Prometheus text format 指标快照 |
 
 ### 3.2 Agent
 

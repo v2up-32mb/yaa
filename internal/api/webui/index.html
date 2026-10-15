@@ -321,7 +321,7 @@
               </template>
             </el-table-column>
           </el-table>
-          <el-dialog v-model="agentFormOpen" :title="agentEditingId ? '编辑 Agent' : '新增 Agent'" width="520px" append-to-body>
+          <el-dialog v-model="agentFormOpen" :title="agentEditingId ? '编辑 Agent' : '新增 Agent'" width="620px" append-to-body>
             <el-form :model="agentForm" label-width="90px" size="small">
               <el-form-item label="ID"><el-input v-model="agentForm.id" :disabled="!!agentEditingId" placeholder="如 assistant" /></el-form-item>
               <el-form-item label="名称"><el-input v-model="agentForm.name" placeholder="如 我的助手" /></el-form-item>
@@ -336,8 +336,91 @@
                 </el-select>
               </el-form-item>
               <el-form-item label="max_tokens"><el-input-number v-model="agentForm.max_tokens" :min="1" /></el-form-item>
-              <el-form-item label="temperature"><el-input v-model="agentForm.temperature" placeholder="空=模型默认，0~2" /></el-form-item>
-              <el-form-item label="系统提示"><el-input v-model="agentForm.system_prompt" type="textarea" :rows="3" /></el-form-item>
+              <!-- 改动5: 模型能力标签 -->
+              <el-form-item label=" " v-if="agentFormModelCaps">
+                <div class="model-caps-row">
+                  <el-tag size="small" :type="agentFormModelCaps.supports_tools ? 'success' : 'info'" class="cap-tag">工具</el-tag>
+                  <el-tag size="small" :type="agentFormModelCaps.supports_vision ? 'success' : 'info'" class="cap-tag">视觉</el-tag>
+                  <el-tag size="small" :type="agentFormModelCaps.supports_streaming ? 'success' : 'info'" class="cap-tag">流式</el-tag>
+                  <el-tag size="small" :type="agentFormModelCaps.supports_thinking ? 'success' : 'info'" class="cap-tag">思考</el-tag>
+                  <span v-if="agentFormModelCaps.context_window" class="cap-meta">上下文 {{ (agentFormModelCaps.context_window/1024).toFixed(0) }}K</span>
+                  <span v-if="agentFormModelCaps.max_output" class="cap-meta">输出 {{ agentFormModelCaps.max_output }}</span>
+                </div>
+              </el-form-item>
+              <!-- 改动1: temperature 滑块 -->
+              <el-form-item label="temperature">
+                <div class="temp-slider-row">
+                  <el-slider v-model="agentForm.temperature" :min="0" :max="2" :step="0.05"
+                             :disabled="agentForm.temperature === null"
+                             style="flex:1" />
+                  <span class="temp-val" v-if="agentForm.temperature !== null">{{ agentForm.temperature }}</span>
+                  <span class="temp-val fade" v-else>默认</span>
+                  <el-button size="small" text
+                    @click="agentForm.temperature = agentForm.temperature === null ? 0.7 : null"
+                    :title="agentForm.temperature === null ? '点击设置自定义值' : '点击清空，使用模型默认'">
+                    {{ agentForm.temperature === null ? '设置' : '清空' }}
+                  </el-button>
+                </div>
+              </el-form-item>
+              <!-- 改动2: Thinking 配置 -->
+              <el-form-item label="Thinking">
+                <el-switch v-model="agentForm.thinkingEnabled" active-text="启用思考（Thinking）" />
+              </el-form-item>
+              <el-form-item label="思考预算" v-if="agentForm.thinkingEnabled">
+                <el-input-number v-model="agentForm.thinkingBudget" :min="0" controls-position="right" />
+                <span class="fade" style="margin-left:8px">token，空=继承最大输出</span>
+              </el-form-item>
+              <!-- 改动3: 工具权限多选 -->
+              <el-form-item label="工具权限">
+                <div class="perm-section">
+                  <div class="perm-header">
+                    <span class="fade">空=允许所有工具；勾选则仅允许选中的工具</span>
+                    <span class="perm-actions">
+                      <el-button size="small" text @click="agentForm.tools = agentAvailableTools.map(t => t.name || t.id || t)">全选</el-button>
+                      <el-button size="small" text @click="agentForm.tools = []">清空</el-button>
+                    </span>
+                  </div>
+                  <el-scrollbar max-height="200px" v-if="agentAvailableTools.length">
+                    <el-checkbox-group v-model="agentForm.tools" class="perm-list">
+                      <el-checkbox v-for="t in agentAvailableTools" :key="t.name || t.id || t"
+                                   :label="t.name || t.id || t" class="perm-item">
+                        <span class="perm-name">{{ t.name || t.id || t }}</span>
+                        <span class="perm-desc fade" v-if="t.description">{{ t.description.slice(0, 60) }}</span>
+                      </el-checkbox>
+                    </el-checkbox-group>
+                  </el-scrollbar>
+                  <span v-else class="fade" style="font-size:12px">（暂无可用工具，或加载中…）</span>
+                </div>
+              </el-form-item>
+              <!-- 改动4: 技能多选 -->
+              <el-form-item label="技能">
+                <div class="perm-section">
+                  <div class="perm-header">
+                    <span class="fade">空=无技能</span>
+                    <span class="perm-actions">
+                      <el-button size="small" text @click="agentForm.skills = agentAvailableSkills.map(s => s.name || s.id || s)">全选</el-button>
+                      <el-button size="small" text @click="agentForm.skills = []">清空</el-button>
+                    </span>
+                  </div>
+                  <el-scrollbar max-height="200px" v-if="agentAvailableSkills.length">
+                    <el-checkbox-group v-model="agentForm.skills" class="perm-list">
+                      <el-checkbox v-for="s in agentAvailableSkills" :key="s.name || s.id || s"
+                                   :label="s.name || s.id || s" class="perm-item">
+                        <span class="perm-name">{{ s.name || s.id || s }}</span>
+                        <span class="perm-desc fade" v-if="s.description">{{ s.description.slice(0, 60) }}</span>
+                      </el-checkbox>
+                    </el-checkbox-group>
+                  </el-scrollbar>
+                  <span v-else class="fade" style="font-size:12px">（暂无可用技能，或加载中…）</span>
+                </div>
+              </el-form-item>
+              <!-- 改动6: 系统提示 + 字数统计 -->
+              <el-form-item label="系统提示">
+                <el-input v-model="agentForm.system_prompt" type="textarea" :rows="3" />
+                <div class="prompt-counter" :class="{ warn: systemPromptWarn }">
+                  {{ systemPromptCharCount }} 字符{{ systemPromptWarn ? '（超过 4000，建议精简）' : '' }}
+                </div>
+              </el-form-item>
             </el-form>
             <template #footer>
               <el-button size="small" @click="agentFormOpen = false">取消</el-button>

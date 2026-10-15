@@ -27,15 +27,16 @@ const (
 //
 // 本 series commit 已经实现:
 //   - stdio auto_start 上游连接: Connect → Initialize → DiscoverTools → 注册稳定 Proxy.
+//   - SSE / Streamable HTTP transport 初始连接与指数退避重连 (与 stdio auto_start 对等).
 //   - runUpstream async goroutine (heartbeat 30s ticker + 10s Ping timeout + compare-and-clear generation 失败清理).
 //   - 失败后按 mcp.reconnect 指数退避重连: 退化退避 (initial * 2^(attempt-1) cap max); catalog 三元严格比对一致
 //     才原子替换 handle + 递增 generation; 比对失败保持 Error 等待 Runtime 重启 (不可自愈).
 //   - Stop 全 goroutine 同步退出 (upstreamWG.Wait) + close done.
 //
-// lifecycle: Prepare 同步启动 stdio auto_start Client (connect → init → discover → register),
-// 成功后启动 runUpstream goroutine; 失败仅标记 server 的 LastError + Status=Error, 不阻断其他 server.
-// SSE / Streamable HTTP transport、heartbeat 失败后的指数退避重连、catalog reconciliation、
-// tools/list_changed 通知合并待后续 commit.
+// lifecycle: Prepare 同步启动上游 Client (stdio: auto_start=true 时; sse/streamable_http: 始终);
+// connect → init → discover → register; 成功后启动 runUpstream goroutine;
+// 失败仅标记 server 的 LastError + Status=Error, 不阻断其他 server.
+// catalog reconciliation、tools/list_changed 通知合并待后续 commit.
 type Manager struct {
 	cfg    *config.MCPConfig
 	logger *slog.Logger
@@ -134,29 +135,37 @@ func NewManager(cfg *config.MCPConfig, tm *tool.Manager, logger *slog.Logger) (*
 	return m, nil
 }
 
-// Prepare 校验并持有本地 transport，启动 auto_start 上游 Client 并注册稳定 Tool Proxy，
+// Prepare 校验并持有本地 transport，启动上游 Client 并注册稳定 Tool Proxy，
 // 但不运行本地 Serve。（docs/mcp/README.md §2、docs/mcp/integration.md §4、docs/mcp/checklist.md §1）
 //
-// 当前 commit: 仅 stdio + auto_start=true 的 server 启动真实连接 ——
-// StdioClient → Connect(ConnectTimeout) → Initialize(InitTimeout) → DiscoverTools → 注册 MCPToolProxy 到 ToolManager.
-// 失败的 server 启动 runUpstream 后会按 mcp.reconnect 自动重连 (本期已落地 Step 2); 仍失败的 final 保持 Error.
-// sse / streamable_http 已接入; 未知 transport 等 future commit.
+// 连接策略:
+//   - stdio + auto_start=true：启动连接（connectServer）。
+//   - stdio + auto_start=false：跳过，不强制自动连接。
+//   - sse / streamable_http：无论 auto_start 设置，始终启动连接（网络 transport 恒自动连接）。
+//   - 未知 transport：标 LastError 跳过，待后续 commit。
+//
+// 失败的 server 启动 runUpstream 后会按 mcp.reconnect 自动重连; 仍失败的 final 保持 Error.
 // 任一 server 失败仅标 LastError + Status=Error，不影响其他 server 或 Runtime 启动。
 // ToolManager.Register 失败（罕见：canonical 重名 / 空 description）也只标 LastError，不停止其他工作。
 func (m *Manager) Prepare() error {
 	for i := range m.entries {
 		e := &m.entries[i]
-		if !e.cfg.AutoStart {
-			continue
-		}
-		if e.transport != "stdio" && e.transport != "sse" && e.transport != "streamable_http" {
+		switch e.transport {
+		case "stdio":
+			if !e.cfg.AutoStart {
+				// stdio 不强制自动连接；auto_start=false 时跳过。
+				continue
+			}
+			m.connectServer(e)
+		case "sse", "streamable_http":
+			// 网络 transport 始终自动连接，无论 auto_start 设置。
+			m.connectServer(e)
+		default:
 			// 未知 transport 待后续 commit.
 			m.mu.Lock()
 			e.status.LastError = "transport not supported in current build"
 			m.mu.Unlock()
-			continue
 		}
-		m.connectStdioServer(e)
 	}
 	// 本地 expose Server: Prepare 阶段构造 (校验 agent_id + exposed_tools allowlist + 持有
 	// StdioServer; docs/mcp/server.md §6 stdio 不创建 listener). 失败 fail-fast 返回
@@ -171,10 +180,11 @@ func (m *Manager) Prepare() error {
 	return nil
 }
 
-// connectStdioServer 启动单个 stdio/sse auto_start server：建立 Client + DiscoverTools + 注册 Proxy + 发布初代 generation + 启动 runUpstream goroutine.
-// 失败仅更新 e.status (LastError + Status=Error) 不影响其它 server; sse 与 stdio 共享 connectAndDiscover+registerProxies+publishGeneration+runUpstream.
+// connectServer 启动单个上游 server（任意 transport）：建立 Client + DiscoverTools + 注册 Proxy + 发布初代 generation + 启动 runUpstream goroutine.
+// 适用于 stdio / sse / streamable_http；transport 差异由 buildTransport 封装，调用方无需区分。
+// 失败仅更新 e.status (LastError + Status=Error) 不影响其它 server; 所有 transport 共享 connectAndDiscover+registerProxies+publishGeneration+runUpstream.
 // 成功后：e.handle 持有 stable ProxyHandle；e.client/generation/tools/status 是初代快照；m.upstreamWG 已 Add(1).
-func (m *Manager) connectStdioServer(e *serverEntry) {
+func (m *Manager) connectServer(e *serverEntry) {
 	handle := &ProxyHandle{}
 	// 首连 attempt=1 (docs/mcp/observability.md §1: mcp.server.connecting attempt 字段).
 	client, tools, err := m.connectAndDiscover(e, 1)
@@ -289,7 +299,7 @@ func (m *Manager) connectAndDiscover(e *serverEntry, attempt int) (*Client, []MC
 // toolTimeout 是 single-call hard cap (0 = 仅 caller deadline).
 // Register 失败 (典型: canonical 重名 / 空 description) → 返回 error 由调用方关 client.
 // 成功登记每个 tool；中途失败不回滚已注册 (ToolManager 不提供 Unregister，本 commit 不引入).
-// Ponytail：保持与首代 connectStdioServer 相同语义；重连不调用本函数因 Proxy 在首代已固定.
+// Ponytail：保持与首代 connectServer 相同语义；重连不调用本函数因 Proxy 在首代已固定.
 func (m *Manager) registerProxies(e *serverEntry, handle *ProxyHandle, tools []MCPTool, toolTimeout time.Duration) error {
 	if m.tm == nil {
 		return nil

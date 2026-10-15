@@ -293,6 +293,38 @@ code { font-family: Consolas, "Courier New", monospace; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
 ::-webkit-scrollbar-track { background: transparent; }
 
+/* ---------- 改动1: Temperature 滑块 ---------- */
+.temp-slider-row {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+}
+.temp-val {
+  min-width: 36px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 改动3/4: 工具/技能权限区 ---------- */
+.perm-section {
+  width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px;
+}
+.perm-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 6px; gap: 8px;
+}
+.perm-actions { display: flex; gap: 2px; flex-shrink: 0; }
+.perm-list { display: flex; flex-direction: column; gap: 2px; }
+.perm-item { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; }
+.perm-item .el-checkbox__label { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.perm-name { font-size: 12px; font-family: Consolas, "Courier New", monospace; }
+.perm-desc { font-size: 11px; color: var(--text-faint); }
+
+/* ---------- 改动5: 模型能力标签行 ---------- */
+.model-caps-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cap-tag { flex-shrink: 0; }
+.cap-meta { font-size: 11px; color: var(--text-faint); padding: 0 4px; }
+
+/* ---------- 改动6: 系统提示字数统计 ---------- */
+.prompt-counter { font-size: 11px; color: var(--text-faint); margin-top: 4px; text-align: right; }
+.prompt-counter.warn { color: var(--warn); }
+
 /* Element Plus 暗色适配 */
 html.dark .el-dialog, html.dark .el-message-box { --el-bg-color: var(--bg-elevated); --el-text-color-primary: var(--text); }
 html.dark .el-select-dropdown, html.dark .el-dropdown-menu { --el-bg-color-overlay: var(--bg-elevated); }

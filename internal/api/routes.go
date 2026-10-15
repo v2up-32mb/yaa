@@ -6,15 +6,15 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// registerRoutes 注册全部 37 条 RouteSpec 到 router（docs/remote-api/INDEX.md §3）。
+// registerRoutes 注册全部 40 条 RouteSpec 到 router（docs/remote-api/INDEX.md §3）。
 // 每条路由通过 registerProtected 绑定唯一 AuthN/AuthZ wrapper（AD-004）。
 // 已实现的 handler 用真实 adapter；尚未实现的端点绑 s.notImplemented 占位
-// 仍绑定正确 RouteSpec metadata，保证 37 路由注册测试可逐项断言。
+// 仍绑定正确 RouteSpec metadata，保证 40 路由注册测试可逐项断言。
 //
 // 占位策略：v1 后续 commit 把 stub 替换为真实 handler，RouteSpec 不动，
 // metadata 在那时已就位，避免再为了通过测试而补注册的返工。
 func (s *Server) registerRoutes(r *mux.Router) {
-	// ---- 3.1 系统 (3) ----
+	// ---- 3.1 系统 (4) ----
 	s.registerProtected(r, routeSpec{Method: http.MethodGet, Pattern: "/api/v1/health",
 		Action: "read", Resource: "system", Transport: TransportHTTP}, s.handleHealth)
 	s.registerProtected(r, routeSpec{Method: http.MethodGet, Pattern: "/api/v1/version",
@@ -23,6 +23,8 @@ func (s *Server) registerRoutes(r *mux.Router) {
 		Action: "read", Resource: "config", Transport: TransportHTTP}, s.handleGetConfig)
 	s.registerProtected(r, routeSpec{Method: http.MethodPut, Pattern: "/api/v1/config",
 		Action: "write", Resource: "config", Transport: TransportHTTP}, s.handlePutConfigRoute)
+	s.registerProtected(r, routeSpec{Method: http.MethodGet, Pattern: "/api/v1/metrics",
+		Action: "read", Resource: "system", Transport: TransportHTTP}, s.handleMetrics)
 
 	// ---- 3.2 Agent (5) ----
 	s.registerProtected(r, routeSpec{Method: http.MethodGet, Pattern: "/api/v1/agents",

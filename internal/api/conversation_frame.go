@@ -49,7 +49,6 @@ type SessionMessageView struct {
 }
 
 // SessionEventView 是 session_event frame 的 event 字段。
-// v1 暂不发布 session_event；保留 DTO 以备后续接入。
 type SessionEventView struct {
 	EventID    string         `json:"event_id"`
 	Type       string         `json:"type"`
