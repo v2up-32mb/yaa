@@ -39,6 +39,13 @@ const app = createApp({
     const inputBox = ref(null);
     const mdBox = ref(null);
 
+    // ---------- Agent dropdown ----------
+    const agentDropdownOpen = ref(false);
+
+    // ---------- Reasoning timing ----------
+    const reasoningStartMs = ref(0);
+    const reasoningElapsedMs = ref(0);
+
     // 会话级模型："provider/model"，空表示用 Agent 默认模型。
     const sessionModelKey = ref('');
     const modelOptions = computed(() => {
@@ -100,10 +107,10 @@ const app = createApp({
     const canSend = computed(() => !!sessionId.value && !!draft.value.trim() && !streaming.value && !creating.value);
 
     const hints = [
-      '帮我总结一下这个项目',
-      '列出当前可用的工具',
-      '你好，介绍一下你自己',
-      '用幽默的方式解释什么是 Agent',
+      { icon: '📋', text: '帮我总结一下这个项目' },
+      { icon: '🔧', text: '列出当前可用的工具' },
+      { icon: '👋', text: '你好，介绍一下你自己' },
+      { icon: '🤖', text: '用幽默的方式解释什么是 Agent' },
     ];
 
     // ---------- 工具函数 ----------
@@ -728,7 +735,10 @@ const app = createApp({
           if (!live.turnId || frame.turn_id === live.turnId) live.done = false;
           break;
         case 'reasoning_delta':
-          if (frame.turn_id === live.turnId) live.reasoning += frame.delta || '';
+          if (frame.turn_id === live.turnId) {
+            if (!reasoningStartMs.value) reasoningStartMs.value = Date.now();
+            live.reasoning += frame.delta || '';
+          }
           break;
         case 'assistant_delta':
           if (frame.turn_id === live.turnId) {
@@ -763,10 +773,13 @@ const app = createApp({
           if (!live.turnId || frame.turn_id === live.turnId) {
             live.done = true;
             if (frame.usage) lastUsage.value = frame.usage;
+            if (reasoningStartMs.value) {
+              reasoningElapsedMs.value = Date.now() - reasoningStartMs.value;
+              reasoningStartMs.value = 0;
+            }
             streaming.value = false;
             currentTurnAbort = null;
             liveResetTools();
-            // 以服务端已提交的消息为准重载，保证一致性
             const sid = sessionId.value;
             if (sid) { loadMessages(sid); loadSessions(); }
           }
@@ -890,6 +903,7 @@ const app = createApp({
       cancelAnimationFrame(mdRaf);
       mdRaf = requestAnimationFrame(() => {
         scrollBottom(false);
+        injectCopyButtons();
         mdRaf = 0;
       });
     }
@@ -1005,8 +1019,67 @@ const app = createApp({
       if (near) el.scrollTop = el.scrollHeight;
     }
 
+    // ---------- Agent dropdown ----------
+    function toggleAgentDropdown() {
+      if (!agents.value.length) return;
+      agentDropdownOpen.value = !agentDropdownOpen.value;
+    }
+    function selectAgentFromDropdown(id) {
+      agentDropdownOpen.value = false;
+      if (id === agentId.value) return;
+      agentId.value = id;
+      onAgentChange();
+    }
+
+    // ---------- Textarea auto-expand ----------
+    function onTextareaInput(e) {
+      const el = e.target;
+      el.style.height = 'auto';
+      el.style.height = Math.min(el.scrollHeight, 144) + 'px';
+    }
+
+    // ---------- Attachment placeholder ----------
+    function notifyNoAttachment() {
+      notify('v1 暂不支持文件上传', 'info');
+    }
+
+    // ---------- Code copy button injection ----------
+    function injectCopyButtons() {
+      nextTick(() => {
+        const pres = document.querySelectorAll('.md pre');
+        pres.forEach(pre => {
+          if (pre.querySelector('.code-header')) return;
+          const code = pre.querySelector('code');
+          const langClass = code ? Array.from(code.classList).find(c => c.startsWith('language-')) : null;
+          const lang = langClass ? langClass.replace('language-', '') : '';
+          const header = document.createElement('div');
+          header.className = 'code-header';
+          const langEl = document.createElement('span');
+          langEl.className = 'code-lang';
+          langEl.textContent = lang || 'code';
+          const copyBtn = document.createElement('button');
+          copyBtn.className = 'code-copy-btn';
+          copyBtn.textContent = '复制';
+          copyBtn.onclick = () => {
+            const text = code ? code.textContent : pre.textContent;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(text).then(() => {
+                copyBtn.textContent = '已复制 ✓';
+                copyBtn.classList.add('copied');
+                setTimeout(() => { copyBtn.textContent = '复制'; copyBtn.classList.remove('copied'); }, 1500);
+              }).catch(() => {});
+            }
+          };
+          header.appendChild(langEl);
+          header.appendChild(copyBtn);
+          pre.insertBefore(header, pre.firstChild);
+        });
+      });
+    }
+
     function liveReset() {
       live.turnId = ''; live.text = ''; live.reasoning = ''; live.tools = []; live.done = false; live.error = '';
+      reasoningStartMs.value = 0; reasoningElapsedMs.value = 0;
     }
     function liveResetTools() {
       live.tools = [];
@@ -1041,15 +1114,25 @@ const app = createApp({
     onMounted(async () => {
       bootPromise = boot();
       await bootPromise;
+      // Close agent dropdown when clicking outside
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.agent-selector')) {
+          agentDropdownOpen.value = false;
+        }
+      });
     });
     watch(streaming, v => {
       if (v) scrollBottom(true);
     });
+    watch(messages, () => { nextTick(injectCopyButtons); }, { flush: 'post' });
 
     return {
       booted, connected, streaming, sseOk, agents, providers, agentId, sessions, sessionId,
       messages, draft, settingsOpen, settings, lastUsage, msgBox, inputBox, mdBox,
       currentAgent, currentSession, canSend, messageGroups, hints, finalizedLive,
+      agentDropdownOpen, reasoningElapsedMs, live,
+      toggleAgentDropdown, selectAgentFromDropdown,
+      onTextareaInput, notifyNoAttachment, injectCopyButtons,
       onAgentChange, newChat, selectSession, sessionCmd, sessionTitle,
       sessionModelKey, modelOptions, effectiveModelLabel, onModelChange,
       send, stopGenerate, onKeydown, onScroll, quickSend,

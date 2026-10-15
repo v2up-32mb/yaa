@@ -14,37 +14,51 @@
       <aside class="sidebar" v-show="booted">
         <div class="sidebar-head">
           <div class="brand">
-            <div class="brand-logo">Yaa!</div>
-            <div class="brand-sub">
-              <span>Agent Runtime</span>
-              <span class="conn-dot" :class="connected ? 'ok' : 'bad'" :title="connected ? '已连接' : '未连接'"></span>
+            <div class="brand-logo">Y</div>
+            <div class="brand-info">
+              <span class="brand-name">Yaa!</span>
+              <span class="brand-subtitle">Agent Runtime</span>
             </div>
+            <span class="conn-dot" :class="connected ? 'ok' : 'bad'" :title="connected ? '已连接' : '未连接'"></span>
           </div>
         </div>
 
-        <button class="new-chat" @click="newChat" :disabled="!agents.length">
+        <button class="new-chat" @click="newChat" :disabled="!agents.length || creating">
           <el-icon><Plus /></el-icon>
           <span>新建会话</span>
         </button>
 
-        <div class="agent-select">
-          <el-select v-model="agentId" placeholder="选择 Agent" size="small" @change="onAgentChange">
-            <el-option v-for="a in agents" :key="a.id" :label="a.name + ' · ' + a.model" :value="a.id">
-              <div class="agent-opt">
-                <span>{{ a.name }}</span>
-                <code>{{ a.model }}</code>
+        <!-- 自定义 Agent 卡片选择器 -->
+        <div class="agent-selector" v-if="agents.length">
+          <div class="agent-trigger" @click="toggleAgentDropdown">
+            <span class="agent-trigger-dot" :class="currentAgent ? currentAgent.status || 'default' : 'default'"></span>
+            <div class="agent-trigger-text">
+              <div class="agent-trigger-name">{{ currentAgent ? currentAgent.name : '选择 Agent' }}</div>
+              <div class="agent-trigger-model" v-if="currentAgent">{{ currentAgent.provider }} / {{ currentAgent.model }}</div>
+            </div>
+            <el-icon class="agent-trigger-chevron"><component :is="agentDropdownOpen ? 'CaretTop' : 'CaretBottom'" /></el-icon>
+          </div>
+          <div class="agent-dropdown" v-show="agentDropdownOpen">
+            <div v-for="a in agents" :key="a.id"
+                 class="agent-dropdown-item" :class="{ active: a.id === agentId }"
+                 @click="selectAgentFromDropdown(a.id)">
+              <span class="agent-dd-dot" :class="a.status || 'default'"></span>
+              <div class="agent-dd-info">
+                <div class="agent-dd-name">{{ a.name }}</div>
+                <div class="agent-dd-meta">{{ a.provider }} / {{ a.model }}</div>
               </div>
-            </el-option>
-          </el-select>
+              <el-icon class="agent-dd-check" v-if="a.id === agentId"><Check /></el-icon>
+            </div>
+          </div>
         </div>
-
         <nav class="session-list" v-if="agentId">
           <div class="session-list-title">
             <span>Sessions</span>
             <span class="count">{{ sessions.length }}</span>
           </div>
           <div v-if="!sessions.length" class="session-empty">
-            <p>还没有会话，点击上方「新建会话」开始。</p>
+            <div class="session-empty-icon">&#x1F4AC;</div>
+            <p>还没有会话<br>点击「新建会话」开始</p>
           </div>
           <div v-for="s in sessions" :key="s.id"
                class="session-item" :class="{ active: s.id === sessionId }"
@@ -52,21 +66,21 @@
             <div class="session-item-main">
               <div class="session-title">{{ sessionTitle(s) }}</div>
               <div class="session-meta">
-                <span class="state" :class="s.state">{{ s.state }}</span>
+                <span class="state" :class="s.state">{{ sessionStateLabel(s.state) }}</span>
                 <span>{{ s.message_count }} 条</span>
               </div>
             </div>
-            <el-dropdown trigger="click" @command="c => sessionCmd(c, s)" @click.stop>
-              <span class="session-more"><el-icon><MoreFilled /></el-icon></span>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="pause" :disabled="s.state !== 'active'" icon="VideoPause">暂停</el-dropdown-item>
-                  <el-dropdown-item command="resume" :disabled="s.state !== 'paused'" icon="VideoPlay">恢复</el-dropdown-item>
-                  <el-dropdown-item command="clear" disabled>清空消息</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided icon="Delete">删除会话</el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
+            <div class="session-actions" @click.stop>
+              <button class="session-action-btn"
+                      :disabled="s.state !== 'active'"
+                      title="暂停" @click.stop="sessionCmd('pause', s)">
+                <el-icon><VideoPause /></el-icon>
+              </button>
+              <button class="session-action-btn danger"
+                      title="删除" @click.stop="sessionCmd('delete', s)">
+                <el-icon><Delete /></el-icon>
+              </button>
+            </div>
           </div>
         </nav>
 
@@ -85,10 +99,14 @@
       <main class="chat">
         <header class="chat-head">
           <div class="chat-head-left">
-            <h2 class="chat-title" v-if="currentSession">
-              {{ sessionTitle(currentSession) }}
-              <span class="model-tag" v-if="currentAgent">{{ currentAgent.provider }} / {{ currentAgent.model }}</span>
-            </h2>
+            <div class="chat-breadcrumb" v-if="currentSession">
+              <span class="chat-title-root">{{ currentAgent ? currentAgent.name : 'Yaa!' }}</span>
+              <span class="chat-breadcrumb-sep">/</span>
+              <h2 class="chat-title">{{ sessionTitle(currentSession) }}</h2>
+              <span class="model-tag" v-if="sessionModelKey">{{ sessionModelKey }}</span>
+              <span class="model-tag" v-else-if="currentAgent && currentAgent.model">{{ currentAgent.provider }} / {{ currentAgent.model }}（默认）</span>
+              <span class="model-tag warn" v-if="!effectiveModelLabel">未选模型</span>
+            </div>
             <h2 class="chat-title" v-else>{{ booted ? 'Yaa! 控制台' : '' }}</h2>
             <span class="chat-state" v-if="streaming"><el-icon class="is-loading"><Loading /></el-icon> 生成中…</span>
           </div>
@@ -98,8 +116,6 @@
                        :title="effectiveModelLabel || '未选择模型'">
               <el-option v-for="o in modelOptions" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
-            <span class="model-tag" v-if="!sessionModelKey && currentAgent.model">{{ currentAgent.provider }} / {{ currentAgent.model }}（默认）</span>
-            <span class="model-tag warn" v-if="!effectiveModelLabel">未选模型</span>
             <span class="agent-state" :class="currentAgent.status">{{ statusLabel(currentAgent.status) }}</span>
             <span class="usage" v-if="lastUsage">
               <el-icon><DataLine /></el-icon>
@@ -110,42 +126,52 @@
 
         <!-- 欢迎页 -->
         <div class="welcome" v-if="!currentSession && booted">
-          <div class="welcome-logo">Yaa!</div>
-          <h3>你好，我是 Yaa! Agent</h3>
-          <p v-if="currentAgent">当前 Agent：<b>{{ currentAgent.name }}</b> · {{ currentAgent.model }}</p>
-          <p v-else-if="agents.length">请先在左侧选择 Agent。</p>
-          <p v-else class="welcome-warn">暂无可用 Agent：请在配置文件中添加 providers / agents（可运行 <code>yaa config defaults</code> 查看完整示例），然后重启 Runtime。</p>
+          <div class="welcome-logo">Y</div>
+          <p class="welcome-greeting">你好 &#x1F44B;</p>
+          <p class="welcome-subtitle" v-if="currentAgent">我是 {{ currentAgent.name }}，有什么我可以帮你的？</p>
+          <p class="welcome-subtitle" v-else-if="agents.length">请先在左侧选择 Agent。</p>
+          <p class="welcome-subtitle welcome-warn" v-else>暂无可用 Agent：请在配置文件中添加 providers / agents（可运行 <code>yaa config defaults</code> 查看示例），然后重启 Runtime。</p>
+          <p class="welcome-model-info" v-if="currentAgent">{{ currentAgent.provider }} &middot; {{ currentAgent.model }}</p>
           <div class="welcome-hints">
-            <div class="hint" v-for="h in hints" :key="h" @click="quickSend(h)">{{ h }}</div>
+            <div class="hint" v-for="h in hints" :key="h.text" @click="quickSend(h.text)">
+              <span class="hint-icon">{{ h.icon }}</span>
+              <span class="hint-text">{{ h.text }}</span>
+            </div>
           </div>
         </div>
         <div class="welcome" v-if="!booted">
-          <div class="welcome-logo">Yaa!</div>
-          <h3>正在连接 Runtime …</h3>
+          <div class="welcome-logo">Y</div>
+          <p class="welcome-greeting">正在连接 Runtime …</p>
         </div>
-
         <!-- 消息区 -->
         <div class="messages" ref="msgBox" @scroll="onScroll">
           <div v-for="g in messageGroups" :key="g.id" class="msg-group">
             <!-- 用户消息 -->
             <div v-for="m in g.userMessages" :key="m.id || m.key" class="msg user">
-              <div class="bubble">{{ m.content }}</div>
+              <div>
+                <div class="bubble">{{ m.content }}</div>
+                <div class="msg-ts">{{ m.created_at ? new Date(m.created_at).toLocaleTimeString() : '' }}</div>
+              </div>
             </div>
 
             <!-- 助手消息 -->
             <div v-if="g.assistantMessage || g.live" class="msg assistant">
-              <div class="avatar">Ya</div>
+              <div class="avatar">Y</div>
               <div class="body">
                 <div v-if="reasoningText(g)" class="reasoning">
                   <div class="reasoning-head" @click="g.reasonOpen = !g.reasonOpen">
                     <el-icon><component :is="g.reasonOpen ? 'CaretBottom' : 'CaretRight'" /></el-icon>
-                    <span>思考过程</span>
-                    <span class="fade">{{ g.reasonOpen ? '收起' : '展开' }}</span>
+                    <span>&#x1F9E0; 思考过程</span>
+                    <span class="reasoning-timing" v-if="g.live && reasoningElapsedMs > 0">{{ (reasoningElapsedMs/1000).toFixed(1) }}s</span>
+                    <span class="reasoning-timing" v-else-if="g.live && streaming && live.reasoning">思考中…</span>
+                    <span class="reasoning-timing" v-else-if="!g.live">展开</span>
                   </div>
                   <div v-show="g.reasonOpen" class="reasoning-body">{{ reasoningText(g) }}</div>
                 </div>
 
-                <div v-for="tc in g.toolCalls" :key="tc.id" class="tool-call" :class="{ running: !tc.done }">
+                <div v-for="tc in g.toolCalls" :key="tc.id"
+                     class="tool-call"
+                     :class="tc.done ? (tc.is_error ? 'done-err' : 'done-ok') : 'running'">
                   <div class="tool-head" @click="tc.open = !tc.open">
                     <el-icon><component :is="tc.done ? (tc.is_error ? 'CircleCloseFilled' : 'CircleCheckFilled') : 'Loading'" :class="{ 'is-loading': !tc.done }" /></el-icon>
                     <span class="tool-name">{{ tc.name }}</span>
@@ -157,8 +183,10 @@
                   </div>
                 </div>
 
-                <div class="md" ref="mdBox" v-html="mdOfGroup(g)"></div>
-                <div v-if="g.live && !g.assistantMessage" class="typing"><span></span><span></span><span></span></div>
+                <div class="md" v-html="mdOfGroup(g)"></div>
+                <div v-if="g.live && !g.assistantMessage && !live.text" class="msg-ts-wrap">
+                  <span class="typing-cursor"></span>
+                </div>
               </div>
             </div>
 
@@ -170,29 +198,32 @@
         </div>
 
         <!-- 输入区 -->
-        <div class="composer-wrap" v-if="booted">
-          <div class="composer">
-            <textarea ref="inputBox" v-model="draft" rows="1"
-                      :placeholder="currentSession ? (streaming ? '正在生成…' : '输入消息，Enter 发送，Shift+Enter 换行') : '请先选择或新建会话'"
-                      :disabled="streaming"
-                      @keydown="onKeydown"></textarea>
-            <button class="send-btn" :class="{ stop: streaming }" :disabled="!canSend && !streaming" @click="streaming ? stopGenerate() : send()">
-              <el-icon v-if="!streaming"><Promotion /></el-icon>
-              <el-icon v-else><Square /></el-icon>
-            </button>
-          </div>
-          <div class="composer-hint" v-if="currentSession">
-            <span class="conn" :class="sseOk ? 'ok' : 'bad'">
-              <el-icon><component :is="sseOk ? 'Connection' : 'Warning'" /></el-icon>
-              {{ sseOk ? '流式已连接' : '流式未连接（仍可发送，结果将整段返回）' }}
-            </span>
+        <div class="input-area" v-if="booted">
+          <div class="composer-wrap">
+            <div class="composer">
+              <button class="attach-btn" title="附件（暂不支持）" @click="notifyNoAttachment" type="button">
+                <el-icon><Paperclip /></el-icon>
+              </button>
+              <textarea ref="inputBox" v-model="draft" rows="1"
+                        :placeholder="currentSession ? (streaming ? '正在生成…' : '输入消息，Enter 发送，Shift+Enter 换行') : '请先选择或新建会话'"
+                        :disabled="streaming"
+                        @keydown="onKeydown"
+                        @input="onTextareaInput"></textarea>
+              <button class="send-btn" :class="{ stop: streaming }" :disabled="!canSend && !streaming" @click="streaming ? stopGenerate() : send()">
+                <el-icon v-if="!streaming"><Promotion /></el-icon>
+                <el-icon v-else><Square /></el-icon>
+              </button>
+            </div>
+            <div class="conn-status" :class="sseOk ? 'is-ok' : ''" v-if="currentSession">
+              <span class="conn-dot-mini" :class="sseOk ? 'ok' : 'bad'"></span>
+              <span class="conn-status-label">{{ sseOk ? '' : '流式未连接（仍可发送，结果将整段返回）' }}</span>
+            </div>
           </div>
         </div>
       </main>
     </div>
-
-    <!-- 设置对话框 -->
-    <el-dialog v-model="settingsOpen" title="设置" width="640px" class="settings-dialog" @open="ensureServerCfg">
+    <!-- 设置抽屉（el-drawer，rtl） -->
+    <el-drawer v-model="settingsOpen" title="设置" direction="rtl" size="520px" class="settings-dialog" @open="ensureServerCfg">
       <el-tabs v-model="cfgTab">
         <el-tab-pane label="连接" name="conn">
           <div class="setting-row">
@@ -218,7 +249,7 @@
           </div>
         </el-tab-pane>
         <el-tab-pane label="模型提供商" name="providers">
-          <p class="setting-tip">新增提供商（含模型）保存后即生效，无需重启。密钥用 <code>${ENV}</code> 引用，禁止明文。</p>
+          <p class="setting-tip">新增提供商（含模型）保存后即生效，无需重启。密鑰用 <code>${ENV}</code> 引用，禁止明文。</p>
           <div class="setting-row">
             <el-button size="small" type="primary" @click="openProvForm(null)" :disabled="!serverCfg">新增提供商</el-button>
             <el-button size="small" :loading="serverCfgLoading" @click="loadServerConfig">刷新</el-button>
@@ -250,7 +281,7 @@
                 </el-select>
               </el-form-item>
               <el-form-item label="地址"><el-input v-model="provForm.base_url" placeholder="http://127.0.0.1:11434" /></el-form-item>
-              <el-form-item label="密钥">
+              <el-form-item label="密鑰">
                 <el-input v-model="provForm.api_key" type="password" show-password :placeholder="provEditingId ? '留空 = 保持不变' : '可直接填明文，也可用 ${ENV} 引用（ollama 可空）'" />
               </el-form-item>
               <el-form-item label="超时">
@@ -336,7 +367,6 @@
                 </el-select>
               </el-form-item>
               <el-form-item label="max_tokens"><el-input-number v-model="agentForm.max_tokens" :min="1" /></el-form-item>
-              <!-- 改动5: 模型能力标签 -->
               <el-form-item label=" " v-if="agentFormModelCaps">
                 <div class="model-caps-row">
                   <el-tag size="small" :type="agentFormModelCaps.supports_tools ? 'success' : 'info'" class="cap-tag">工具</el-tag>
@@ -347,12 +377,10 @@
                   <span v-if="agentFormModelCaps.max_output" class="cap-meta">输出 {{ agentFormModelCaps.max_output }}</span>
                 </div>
               </el-form-item>
-              <!-- 改动1: temperature 滑块 -->
               <el-form-item label="temperature">
                 <div class="temp-slider-row">
                   <el-slider v-model="agentForm.temperature" :min="0" :max="2" :step="0.05"
-                             :disabled="agentForm.temperature === null"
-                             style="flex:1" />
+                             :disabled="agentForm.temperature === null" style="flex:1" />
                   <span class="temp-val" v-if="agentForm.temperature !== null">{{ agentForm.temperature }}</span>
                   <span class="temp-val fade" v-else>默认</span>
                   <el-button size="small" text
@@ -362,7 +390,6 @@
                   </el-button>
                 </div>
               </el-form-item>
-              <!-- 改动2: Thinking 配置 -->
               <el-form-item label="Thinking">
                 <el-switch v-model="agentForm.thinkingEnabled" active-text="启用思考（Thinking）" />
               </el-form-item>
@@ -370,7 +397,6 @@
                 <el-input-number v-model="agentForm.thinkingBudget" :min="0" controls-position="right" />
                 <span class="fade" style="margin-left:8px">token，空=继承最大输出</span>
               </el-form-item>
-              <!-- 改动3: 工具权限多选 -->
               <el-form-item label="工具权限">
                 <div class="perm-section">
                   <div class="perm-header">
@@ -392,7 +418,6 @@
                   <span v-else class="fade" style="font-size:12px">（暂无可用工具，或加载中…）</span>
                 </div>
               </el-form-item>
-              <!-- 改动4: 技能多选 -->
               <el-form-item label="技能">
                 <div class="perm-section">
                   <div class="perm-header">
@@ -414,7 +439,6 @@
                   <span v-else class="fade" style="font-size:12px">（暂无可用技能，或加载中…）</span>
                 </div>
               </el-form-item>
-              <!-- 改动6: 系统提示 + 字数统计 -->
               <el-form-item label="系统提示">
                 <el-input v-model="agentForm.system_prompt" type="textarea" :rows="3" />
                 <div class="prompt-counter" :class="{ warn: systemPromptWarn }">
@@ -456,7 +480,7 @@
         <el-button size="small" @click="settingsOpen = false">关闭</el-button>
         <el-button size="small" type="primary" @click="saveAndReconnect()">保存并重连</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
   </div>
 
   <script src="/vendor/vue.global.prod.js"></script>
