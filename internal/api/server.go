@@ -260,9 +260,9 @@ func restWriteDeadlineMiddleware(timeout time.Duration) func(http.Handler) http.
 				next.ServeHTTP(w, r)
 				return
 			}
-			// Skip streaming routes: SSE (/events) and WebSocket (/ws).
+			// Skip streaming routes: SSE (/events) and WebSocket (/stream).
 			path := r.URL.Path
-			if strings.HasSuffix(path, "/events") || strings.HasSuffix(path, "/ws") {
+			if strings.HasSuffix(path, "/events") || strings.HasSuffix(path, "/stream") {
 				next.ServeHTTP(w, r)
 				return
 			}

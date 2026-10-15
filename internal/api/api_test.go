@@ -216,15 +216,15 @@ func TestRestWriteDeadlineMiddleware(t *testing.T) {
 		}
 	})
 
-	// streaming path ending in /ws: deadline must NOT be set.
+	// streaming path ending in /stream (WebSocket): deadline must NOT be set.
 	t.Run("ws_path_no_deadline", func(t *testing.T) {
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
 		mw := restWriteDeadlineMiddleware(5 * time.Second)(next)
 		mock := newDeadlineMockWriter()
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/abc123/ws", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/abc123/stream", nil)
 		mw.ServeHTTP(mock, req)
 		if mock.callCount != 0 {
-			t.Fatalf("SetWriteDeadline called %d time(s) for /ws path; want 0", mock.callCount)
+			t.Fatalf("SetWriteDeadline called %d time(s) for /stream path; want 0", mock.callCount)
 		}
 	})
 }
